@@ -45,6 +45,11 @@ public struct AbrovaTraceConfig {
     /// Base URL for the AbrovaTrace API. Override for self-hosted deployments.
     public let apiUrl: String
 
+    /// Release health: report app sessions and crash-free rates per release.
+    /// Each session sends a random install id made by the SDK (never a device
+    /// id). On by default; `false` sends nothing.
+    public let enableReleaseHealth: Bool
+
     /// Initialize with all options
     public init(
         apiKey: String,
@@ -60,7 +65,8 @@ public struct AbrovaTraceConfig {
         httpTimeout: TimeInterval = 30,
         enableOfflineStorage: Bool = true,
         sampleRate: Double = 1.0,
-        apiUrl: String = "https://trace.abrova.ir"
+        apiUrl: String = "https://trace.abrova.ir",
+        enableReleaseHealth: Bool = true
     ) {
         precondition(!apiKey.isEmpty, "API key cannot be empty")
         precondition(apiKey.hasPrefix("ab_live_"), "API key must start with ab_live_")
@@ -83,6 +89,7 @@ public struct AbrovaTraceConfig {
         self.enableOfflineStorage = enableOfflineStorage
         self.sampleRate = sampleRate
         self.apiUrl = apiUrl
+        self.enableReleaseHealth = enableReleaseHealth
     }
 
     /// Create a simple config with just API key
@@ -107,6 +114,7 @@ public class AbrovaTraceConfigBuilder {
     private var enableOfflineStorage: Bool = true
     private var sampleRate: Double = 1.0
     private var apiUrl: String = "https://trace.abrova.ir"
+    private var enableReleaseHealth: Bool = true
 
     public init(apiKey: String) {
         self.apiKey = apiKey
@@ -190,6 +198,12 @@ public class AbrovaTraceConfigBuilder {
         return self
     }
 
+    @discardableResult
+    public func enableReleaseHealth(_ enable: Bool) -> AbrovaTraceConfigBuilder {
+        self.enableReleaseHealth = enable
+        return self
+    }
+
     public func build() -> AbrovaTraceConfig {
         return AbrovaTraceConfig(
             apiKey: apiKey,
@@ -205,7 +219,8 @@ public class AbrovaTraceConfigBuilder {
             httpTimeout: httpTimeout,
             enableOfflineStorage: enableOfflineStorage,
             sampleRate: sampleRate,
-            apiUrl: apiUrl
+            apiUrl: apiUrl,
+            enableReleaseHealth: enableReleaseHealth
         )
     }
 }
