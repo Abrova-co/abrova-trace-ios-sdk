@@ -115,9 +115,10 @@ public class AbrovaTraceClient: @unchecked Sendable {
         return "\(baseURL)/api/errors"
     }
 
-    /// POST an error report. A report that fails with a network-level error
-    /// is kept in the offline store (when enabled); a successful send is the
-    /// cue to retry anything stored earlier.
+    /// POST an error report. A report that fails with a network-level error,
+    /// or that the server could not take (408, 429, 5xx), is kept in the
+    /// offline store (when enabled); a successful send is the cue to retry
+    /// anything stored earlier.
     private func postError(
         _ error: AbrovaTraceError,
         storeSynchronously: Bool,
@@ -138,7 +139,7 @@ public class AbrovaTraceClient: @unchecked Sendable {
                 completion(result)
                 self?.flushOfflineErrors()
             case .failure(let failure):
-                if let store = store, Self.isNetworkFailure(failure) {
+                if let store = store, Self.isWorthKeeping(failure) {
                     store.add(body, synchronously: storeSynchronously)
                 }
                 completion(result)
@@ -256,6 +257,15 @@ public class AbrovaTraceClient: @unchecked Sendable {
             }
             self.resend(remaining.dropFirst(), store: store, completion: completion)
         }
+    }
+
+    /// True when sending the same report later can succeed: the connection
+    /// failed, or the server answered with a status that is not a final refusal.
+    static func isWorthKeeping(_ error: Error) -> Bool {
+        if case AbrovaTraceClientError.httpError(let status) = error {
+            return !isFinalRejection(status)
+        }
+        return isNetworkFailure(error)
     }
 
     /// True for failures of the connection itself (offline, timeout, host

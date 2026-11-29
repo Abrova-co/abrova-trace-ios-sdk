@@ -223,16 +223,42 @@ final class OfflineStorageTests: XCTestCase {
         XCTAssertEqual(store.snapshot().count, codes.count)
     }
 
-    func testErrorIsNotStoredOnHttpErrorResponse() {
+    func testErrorRefusedForGoodIsNotStored() {
         let store = makeStore()
         let client = makeClient(store: store)
 
-        for status in [400, 401, 404, 429, 500, 503] {
+        for status in [400, 401, 404, 409] {
             StubURLProtocol.reset(fallback: .status(status))
             XCTAssertFalse(send("http \(status)", with: client))
         }
 
         XCTAssertTrue(store.snapshot().isEmpty)
+        XCTAssertFalse(fileExists())
+    }
+
+    func testErrorTheServerCannotTakeNowIsStoredAndSentLater() {
+        let store = makeStore()
+        let client = makeClient(store: store)
+
+        for status in [408, 429, 500, 503] {
+            StubURLProtocol.reset(fallback: .status(status))
+            XCTAssertFalse(send("http \(status)", with: client))
+        }
+        let stored = store.snapshot().map { $0.body }
+        XCTAssertEqual(messages(in: store), ["http 408", "http 429", "http 500", "http 503"])
+
+        StubURLProtocol.reset()
+        flush(client)
+
+        XCTAssertTrue(store.snapshot().isEmpty)
+        // Byte for byte what was sent before: the same event id.
+        XCTAssertEqual(StubURLProtocol.requests.map { $0.body }, stored)
+    }
+
+    func testDisabledOptionStoresNothingOnServerError() {
+        StubURLProtocol.reset(fallback: .status(503))
+        let store = makeStore()
+        XCTAssertFalse(send("server error", with: makeClient(store: store, enableOfflineStorage: false)))
         XCTAssertFalse(fileExists())
     }
 
