@@ -48,8 +48,25 @@ public class AbrovaTrace: @unchecked Sendable {
     private var userId: String?
     private var userAgent: String?
 
-    private var extraContext: [String: Any] = [:]
-    private var tags: [String: String] = [:]
+    // Written by the app from any thread while reports are made on others.
+    private let contextLock = NSLock()
+    private var extraValues: [String: Any] = [:]
+    private var tagValues: [String: String] = [:]
+    private var extraContext: [String: Any] {
+        contextLock.lock()
+        defer { contextLock.unlock() }
+        return extraValues
+    }
+    private var tags: [String: String] {
+        contextLock.lock()
+        defer { contextLock.unlock() }
+        return tagValues
+    }
+    private func changeContext(_ change: () -> Void) {
+        contextLock.lock()
+        defer { contextLock.unlock() }
+        change()
+    }
 
     private var logService: LogService?
     private var releaseHealth: ReleaseHealth?
@@ -71,6 +88,10 @@ public class AbrovaTrace: @unchecked Sendable {
     public func initialize(config: AbrovaTraceConfig) {
         guard !isInitialized else {
             logWarn("AbrovaTrace already initialized")
+            return
+        }
+        if let problem = config.problem {
+            logError("Turned off: \(problem)")
             return
         }
 
@@ -440,36 +461,40 @@ public class AbrovaTrace: @unchecked Sendable {
 
     /// Set extra context data
     public func setExtra(_ key: String, value: Any?) {
-        extraContext[key] = value
+        changeContext { extraValues[key] = value }
     }
 
     /// Set multiple extra context values
     public func setExtras(_ extras: [String: Any]) {
-        for (key, value) in extras {
-            extraContext[key] = value
+        changeContext {
+            for (key, value) in extras {
+                extraValues[key] = value
+            }
         }
     }
 
     /// Clear extra context
     public func clearExtras() {
-        extraContext.removeAll()
+        changeContext { extraValues.removeAll() }
     }
 
     /// Set a tag
     public func setTag(_ key: String, value: String) {
-        tags[key] = value
+        changeContext { tagValues[key] = value }
     }
 
     /// Set multiple tags
     public func setTags(_ newTags: [String: String]) {
-        for (key, value) in newTags {
-            tags[key] = value
+        changeContext {
+            for (key, value) in newTags {
+                tagValues[key] = value
+            }
         }
     }
 
     /// Clear all tags
     public func clearTags() {
-        tags.removeAll()
+        changeContext { tagValues.removeAll() }
     }
 
     // MARK: - Performance Tracking Setup
@@ -651,7 +676,11 @@ public class AbrovaTrace: @unchecked Sendable {
                 environment: cfg.environment,
                 releaseVersion: cfg.release ?? DeviceInfo.shared.appVersion,
                 userAgent: self.userAgent,
-                anrDurationMs: cfg.anrTimeoutMs
+                anrDurationMs: cfg.anrTimeoutMs,
+                rawAddresses: ANRWatchdogService.shared.mainThreadAddresses,
+                breadcrumbs: BreadcrumbService.shared.getBreadcrumbs(),
+                extra: self.mergeExtra([:]),
+                tags: self.tags
             )
 
             self.client?.sendError(error, completion: nil)
@@ -724,8 +753,10 @@ public class AbrovaTrace: @unchecked Sendable {
     }
 
     private func setupUncaughtExceptionHandler() {
+        previousExceptionHandler = NSGetUncaughtExceptionHandler()
         NSSetUncaughtExceptionHandler { exception in
             AbrovaTrace.shared.handleUncaughtException(exception)
+            AbrovaTrace.shared.previousExceptionHandler?(exception)
         }
         logDebug("Uncaught exception handler installed")
     }
@@ -737,7 +768,7 @@ public class AbrovaTrace: @unchecked Sendable {
 
         let error = AbrovaTraceError.from(
             exception: exception,
-            message: "Uncaught exception: \(exception.name.rawValue)",
+            message: "\(exception.name.rawValue): \(exception.reason ?? "")",
             environment: cfg.environment,
             releaseVersion: cfg.release ?? DeviceInfo.shared.appVersion,
             userAgent: userAgent,

@@ -11,11 +11,11 @@ Error tracking, crash reporting, logging and performance monitoring for iOS apps
 
 ### Swift Package Manager
 
-In Xcode, choose **File > Add Package Dependencies**, enter `https://center.abrova.ir/abrova/abrova-trace-ios-sdk.git` and select version `0.3.1` or later. In a `Package.swift` file:
+In Xcode, choose **File > Add Package Dependencies**, enter `https://center.abrova.ir/abrova/abrova-trace-ios-sdk.git` and select version `0.3.2` or later. In a `Package.swift` file:
 
 ```swift
 dependencies: [
-    .package(url: "https://center.abrova.ir/abrova/abrova-trace-ios-sdk.git", from: "0.3.1")
+    .package(url: "https://center.abrova.ir/abrova/abrova-trace-ios-sdk.git", from: "0.3.2")
 ]
 ```
 

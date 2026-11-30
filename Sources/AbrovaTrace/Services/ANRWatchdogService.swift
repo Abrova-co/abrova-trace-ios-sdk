@@ -13,20 +13,20 @@ public class ANRWatchdogService: @unchecked Sendable {
     /// Timer for monitoring main thread
     private var watchdogTimer: DispatchSourceTimer?
 
-    /// Flag to track main thread responsiveness
-    private var isMainThreadResponsive = true
+    /// The question out to the main thread; one at a time
+    private var ping = MainThreadPing()
 
-    /// Last main thread response time
-    private var lastResponseTime: Date = Date()
-
-    /// The hang already reported, named by the main thread's last answer before it; nil = none
-    private var reportedHang: Date?
+    /// Guards `ping` and `anrCallback`
+    private let lock = NSLock()
 
     /// Is the watchdog running
     private var isRunning = false
 
     /// Callback when ANR is detected
     private var anrCallback: ((String) -> Void)?
+
+    /// The main thread's addresses in the report being handed to the callback
+    private(set) var mainThreadAddresses: [String] = []
 
     /// Watchdog queue
     private let watchdogQueue = DispatchQueue(label: "ir.abrova.trace.anrwatchdog", qos: .utility)
@@ -35,12 +35,6 @@ public class ANRWatchdogService: @unchecked Sendable {
 
     /// A separate watchdog for tests; the app uses `shared`.
     static func makeForTesting() -> ANRWatchdogService { ANRWatchdogService() }
-
-    /// True when the hang that started after `lastAnswer` was not reported yet. A hang lasts until the
-    /// main thread answers again, so it is reported once however many checks it spans.
-    static func isNewHang(lastAnswer: Date, reportedHang: Date?) -> Bool {
-        return reportedHang != lastAnswer
-    }
 
     /// Start the ANR watchdog
     /// - Parameters:
@@ -52,16 +46,17 @@ public class ANRWatchdogService: @unchecked Sendable {
             return
         }
 
+        let intervalMs = max(Int(timeoutMs / 5), 1)
         self.timeoutMs = timeoutMs
+        lock.lock()
         self.anrCallback = callback
-        self.isMainThreadResponsive = true
-        self.lastResponseTime = Date()
-        self.reportedHang = nil
+        self.ping = MainThreadPing(timeout: Double(timeoutMs) / 1000, interval: Double(intervalMs) / 1000)
+        lock.unlock()
         self.isRunning = true
 
         // Create watchdog timer on background queue
         watchdogTimer = DispatchSource.makeTimerSource(queue: watchdogQueue)
-        watchdogTimer?.schedule(deadline: .now(), repeating: .milliseconds(Int(timeoutMs / 2)))
+        watchdogTimer?.schedule(deadline: .now(), repeating: .milliseconds(intervalMs))
 
         watchdogTimer?.setEventHandler { [weak self] in
             self?.checkMainThread()
@@ -79,35 +74,31 @@ public class ANRWatchdogService: @unchecked Sendable {
         watchdogTimer?.cancel()
         watchdogTimer = nil
         isRunning = false
+        lock.lock()
         anrCallback = nil
+        lock.unlock()
 
         logDebug("ANR Watchdog stopped")
     }
 
     /// Check main thread responsiveness
     private func checkMainThread() {
-        // Set flag to false before checking
-        isMainThreadResponsive = false
+        lock.lock()
+        let step = ping.check(now: ProcessInfo.processInfo.systemUptime)
+        lock.unlock()
 
-        // Dispatch to main thread to check if it's responsive
-        DispatchQueue.main.async { [weak self] in
-            self?.isMainThreadResponsive = true
-            self?.lastResponseTime = Date()
-        }
-
-        // Wait a short time to see if main thread responds
-        watchdogQueue.asyncAfter(deadline: .now() + .milliseconds(Int(timeoutMs / 4))) { [weak self] in
-            guard let self = self, self.isRunning else { return }
-
-            if !self.isMainThreadResponsive {
-                let timeSinceLastResponse = Date().timeIntervalSince(self.lastResponseTime)
-
-                if timeSinceLastResponse * 1000 >= Double(self.timeoutMs),
-                   ANRWatchdogService.isNewHang(lastAnswer: self.lastResponseTime, reportedHang: self.reportedHang) {
-                    self.reportedHang = self.lastResponseTime
-                    self.handleANRDetected()
-                }
+        switch step {
+        case .ask(let id):
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                self.lock.lock()
+                self.ping.answered(id)
+                self.lock.unlock()
             }
+        case .report:
+            handleANRDetected()
+        case .wait:
+            break
         }
     }
 
@@ -116,7 +107,8 @@ public class ANRWatchdogService: @unchecked Sendable {
         logWarn("ANR detected - main thread blocked for >\(timeoutMs)ms")
 
         // Capture main thread stack trace
-        let stackTrace = captureMainThreadStackTrace()
+        let (stackTrace, addresses) = captureMainThreadStackTrace()
+        mainThreadAddresses = addresses
 
         // Add breadcrumb
         BreadcrumbService.shared.addSystem("ANR detected", data: [
@@ -125,17 +117,64 @@ public class ANRWatchdogService: @unchecked Sendable {
         ])
 
         // Notify callback
-        anrCallback?(stackTrace)
+        lock.lock()
+        let callback = anrCallback
+        lock.unlock()
+        callback?(stackTrace)
     }
 
-    /// Capture main thread stack trace
-    private func captureMainThreadStackTrace() -> String {
-        let symbols = Thread.callStackSymbols
-        return "Main Thread Stack Trace:\n" + StackTraceParser.formatReadable(symbols)
+    /// The main thread's stack. (The stack of this queue's thread, which is
+    /// where this runs, would say nothing about the hang.)
+    private func captureMainThreadStackTrace() -> (String, [String]) {
+        guard let main = NativeCrashReporter.shared.mainThreadStack() else {
+            return ("Main Thread Stack Trace:\n(not available)", [])
+        }
+        return ("Main Thread Stack Trace:\n" + StackTraceParser.formatReadable(main.symbols), main.addresses)
     }
 
     /// Check if watchdog is running
     public var isActive: Bool {
         return isRunning
+    }
+}
+
+/// A question to the main thread and how long it has waited for its answer. One question is out at a time, so a hang is
+/// reported once however long it lasts. Only time in which the checks really ran counts: after the process was suspended,
+/// or the watchdog was held up, a late check is not a main thread that did not answer.
+struct MainThreadPing {
+    enum Step: Equatable { case ask(Int), report, wait }
+
+    var timeout = 5.0
+    var interval = 1.0
+    private var id = 0
+    private var isOut = false
+    private var isReported = false
+    private var waited = 0.0
+    private var lastCheck = 0.0
+
+    init(timeout: Double = 5.0, interval: Double = 1.0) {
+        self.timeout = timeout
+        self.interval = interval
+    }
+
+    mutating func check(now: Double) -> Step {
+        let passed = min(max(now - lastCheck, 0), interval * 1.5)
+        lastCheck = now
+        guard isOut else {
+            id += 1
+            isOut = true
+            isReported = false
+            waited = 0
+            return .ask(id)
+        }
+        waited += passed
+        // A hair under the timeout: the checks come on its multiples.
+        guard !isReported, waited >= timeout - interval * 0.1 else { return .wait }
+        isReported = true
+        return .report
+    }
+
+    mutating func answered(_ answer: Int) {
+        if answer == id { isOut = false }
     }
 }

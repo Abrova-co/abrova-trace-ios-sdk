@@ -68,13 +68,6 @@ public struct AbrovaTraceConfig {
         apiUrl: String = "https://trace.abrova.ir",
         enableReleaseHealth: Bool = true
     ) {
-        precondition(!apiKey.isEmpty, "API key cannot be empty")
-        precondition(apiKey.hasPrefix("ab_live_"), "API key must start with ab_live_")
-        precondition(maxBreadcrumbs > 0, "maxBreadcrumbs must be positive")
-        precondition(httpTimeout > 0, "httpTimeout must be positive")
-        precondition(sampleRate >= 0 && sampleRate <= 1, "sampleRate must be between 0.0 and 1.0")
-        precondition(anrTimeoutMs > 0, "anrTimeoutMs must be positive")
-
         self.apiKey = apiKey
         self.environment = environment
         self.release = release
@@ -90,6 +83,18 @@ public struct AbrovaTraceConfig {
         self.sampleRate = sampleRate
         self.apiUrl = apiUrl
         self.enableReleaseHealth = enableReleaseHealth
+    }
+
+    /// What is wrong with this configuration, or `nil`. The SDK turns itself
+    /// off and says why instead of stopping the app it watches.
+    var problem: String? {
+        if apiKey.isEmpty { return "API key cannot be empty" }
+        if !apiKey.hasPrefix("ab_live_") { return "API key must start with ab_live_" }
+        if maxBreadcrumbs <= 0 { return "maxBreadcrumbs must be positive" }
+        if !(httpTimeout > 0) { return "httpTimeout must be positive" }
+        if !(sampleRate >= 0 && sampleRate <= 1) { return "sampleRate must be between 0.0 and 1.0" }
+        if anrTimeoutMs <= 0 { return "anrTimeoutMs must be positive" }
+        return nil
     }
 
     /// Create a simple config with just API key

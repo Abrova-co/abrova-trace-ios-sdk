@@ -310,6 +310,20 @@ final class OfflineStorageTests: XCTestCase {
         XCTAssertEqual(messages(in: makeStore()), ["crash report"])
     }
 
+    func testConfigProblemsAreNamedAndNeverStopTheApp() {
+        XCTAssertNil(AbrovaTraceConfig(apiKey: "ab_live_x").problem)
+        for key in ["", "nonsense", "ab_srv_x", "ab_test_x"] {
+            XCTAssertNotNil(AbrovaTraceConfig(apiKey: key).problem, key)
+        }
+        XCTAssertNotNil(AbrovaTraceConfig(apiKey: "ab_live_x", maxBreadcrumbs: 0).problem)
+        XCTAssertNotNil(AbrovaTraceConfig(apiKey: "ab_live_x", httpTimeout: 0).problem)
+        XCTAssertNotNil(AbrovaTraceConfig(apiKey: "ab_live_x", sampleRate: .nan).problem)
+    }
+
+    func testNativeCrashTitle() {
+        XCTAssertEqual(NativeCrashReporter.title(signalName: "SIGSEGV", signalCode: "SEGV_ACCERR", exceptionInfo: nil), "Native crash: SIGSEGV (SEGV_ACCERR)")
+    }
+
     func testDisabledOptionStoresNothing() {
         StubURLProtocol.reset(fallback: .failure(.notConnectedToInternet))
         let store = makeStore()

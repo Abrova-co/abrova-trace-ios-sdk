@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.2 - 2026-11-30
+
+- A wrong key or setting turns the SDK off and says why in the log, instead of stopping the app.
+- An uncaught `NSException` has its name and reason as the title (it was the signal).
+- An exception handler the app installed before the SDK still runs, and a crashing app waits 3 seconds at most for its report; unsent, it is kept for the next launch.
+- Extras and tags can be set from any thread while an error is reported.
+- A frozen screen report has the main thread's stack (it was the watchdog's own), the session, the user, breadcrumbs and tags.
+- A hang is measured from its own start, and an app that comes back from suspension, or is busy right after a hang, is not reported as frozen.
+
 ## 0.3.1 - 2026-11-30
 
 - An error the server could not take (408, 429, 5xx) is kept and sent later, as an offline error is.

@@ -121,6 +121,34 @@ final class NativeCrashReporter: PendingCrashReportSource, @unchecked Sendable {
     }
     #endif
 
+    /// The main thread as it is now, read from another thread: the lines of
+    /// `Thread.callStackSymbols` and their addresses. `nil` when it cannot be
+    /// read. The report suspends every thread while it is written, so it
+    /// carries addresses only; the names are looked up after it.
+    func mainThreadStack() -> (symbols: [String], addresses: [String])? {
+        #if canImport(CrashReporter)
+        let config = PLCrashReporterConfig(signalHandlerType: .BSD, symbolicationStrategy: [])
+        guard let reporter = PLCrashReporter(configuration: config),
+              let data = try? reporter.generateLiveReportAndReturnError(),
+              let report = try? PLCrashReport(data: data),
+              let threads = report.threads as? [PLCrashReportThreadInfo],
+              let main = threads.first(where: { $0.threadNumber == 0 }),
+              let frames = main.stackFrames as? [PLCrashReportStackFrameInfo],
+              !frames.isEmpty else { return nil }
+
+        let counters = frames.map { $0.instructionPointer }
+        var pointers = counters.map { UnsafeMutableRawPointer(bitPattern: UInt($0)) }
+        guard let lines = backtrace_symbols(&pointers, Int32(pointers.count)) else { return nil }
+        defer { free(lines) }
+        let symbols = counters.indices.map { index in
+            lines[index].map { String(cString: $0) } ?? "\(index)   ???   " + String(format: "0x%016llx 0x0 + 0", counters[index])
+        }
+        return (symbols, counters.map { String(format: "0x%llx", $0) })
+        #else
+        return nil
+        #endif
+    }
+
     #if canImport(CrashReporter)
     /// Parse a raw report and map it to the event to send. The same data
     /// gives the same event id every time.
@@ -139,6 +167,16 @@ final class NativeCrashReporter: PendingCrashReportSource, @unchecked Sendable {
             userAgent: userAgent
         )
         return PendingCrashReport(id: PendingCrashReport.identifier(for: data), error: error)
+    }
+
+    /// "NSRangeException: index 5 beyond bounds" for an uncaught NSException,
+    /// else the signal.
+    static func title(signalName: String, signalCode: String, exceptionInfo: PLCrashReportExceptionInfo?) -> String {
+        if let name = exceptionInfo?.exceptionName, !name.isEmpty {
+            let reason = exceptionInfo?.exceptionReason ?? ""
+            return reason.isEmpty ? name : "\(name): \(reason)"
+        }
+        return "Native crash: \(signalName) (\(signalCode))"
     }
 
     /// The id PLCrashReporter wrote into the report at crash time, or `nil`
@@ -189,7 +227,7 @@ final class NativeCrashReporter: PendingCrashReportSource, @unchecked Sendable {
         }
 
         return AbrovaTraceError(
-            message: "Native crash: \(signalName) (\(signalCode))",
+            message: Self.title(signalName: signalName, signalCode: signalCode, exceptionInfo: report.exceptionInfo),
             stackTrace: formatted,
             resolvedStackTrace: structuredJson,
             environment: environment,

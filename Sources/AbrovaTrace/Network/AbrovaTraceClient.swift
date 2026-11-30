@@ -85,7 +85,13 @@ public class AbrovaTraceClient: @unchecked Sendable {
             semaphore.signal()
         }
 
-        _ = semaphore.wait(timeout: .now() + config.httpTimeout)
+        // The app is going down: a short wait, then the report is kept for the
+        // next launch (it carries its event id, so it counts once).
+        if semaphore.wait(timeout: .now() + min(config.httpTimeout, 3)) == .timedOut,
+           let store = offlineStore,
+           let body = try? Self.encodeBody(Self.payload(for: error)) {
+            store.add(body, synchronously: true)
+        }
         return success
     }
 

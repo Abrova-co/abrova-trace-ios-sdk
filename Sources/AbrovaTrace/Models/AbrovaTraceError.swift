@@ -259,16 +259,19 @@ public struct AbrovaTraceError {
         environment: String = "production",
         releaseVersion: String? = nil,
         userAgent: String? = nil,
-        anrDurationMs: Int64
+        anrDurationMs: Int64,
+        rawAddresses: [String] = [],
+        breadcrumbs: [Breadcrumb] = [],
+        extra context: [String: Any] = [:],
+        tags: [String: String] = [:]
     ) -> AbrovaTraceError {
-        var extra: [String: Any] = [
-            "error_type": "anr",
-            "anr_duration_ms": anrDurationMs
-        ]
+        var extra = context
+        extra["error_type"] = "anr"
+        extra["anr_duration_ms"] = anrDurationMs
 
         // Binary images + raw addresses for server-side dSYM symbolication
         extra["binary_images"] = BinaryImageCollector.collectAppImages().map { $0.toDictionary() }
-        extra["raw_addresses"] = StackTraceParser.captureRawAddresses()
+        extra["raw_addresses"] = rawAddresses
 
         return AbrovaTraceError(
             message: "Application Not Responding (ANR) - Main thread blocked for >\(anrDurationMs)ms",
@@ -276,8 +279,10 @@ public struct AbrovaTraceError {
             environment: environment,
             releaseVersion: releaseVersion,
             userAgent: userAgent,
+            breadcrumbs: breadcrumbs.map { $0.toDictionary() },
             extra: extra,
-            level: MessageLevel.error.rawValue
+            level: MessageLevel.error.rawValue,
+            tags: tags
         )
     }
 }
