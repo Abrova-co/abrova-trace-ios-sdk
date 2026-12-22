@@ -99,9 +99,10 @@ public class AbrovaTraceClient: @unchecked Sendable {
     public func sendMessage(_ message: AbrovaTraceError, completion: ((Result<Void, Error>) -> Void)? = nil) {
         let url = "\(baseURL)/api/messages"
 
-        // The event id belongs to error reports; a message is sent as before.
+        // The event id and kind belong to error reports; a message is sent as before.
         var body = Self.payload(for: message)
         body.removeValue(forKey: "event_id")
+        body.removeValue(forKey: "kind")
 
         post(url: url, body: body) { result in
             switch result {

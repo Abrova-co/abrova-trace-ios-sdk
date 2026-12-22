@@ -24,6 +24,11 @@ public struct AbrovaTraceError {
     /// stored copy on a later launch) keeps its id, so the server counts it
     /// once. Sent as `event_id` with every error.
     public let eventId: String
+    /// What this report is: crash, freeze, error or warning. Sent as `kind`.
+    /// When not given, it is read from `level` and `extra` (an uncaught
+    /// exception or native crash is a crash, a hang a freeze, a warning level
+    /// a warning, anything else an error).
+    public let kind: IssueKind
 
     public init(
         message: String,
@@ -39,7 +44,8 @@ public struct AbrovaTraceError {
         level: String = MessageLevel.error.rawValue,
         tags: [String: String] = [:],
         url: String? = nil,
-        eventId: String = AbrovaTraceError.newEventId()
+        eventId: String = AbrovaTraceError.newEventId(),
+        kind: IssueKind? = nil
     ) {
         self.message = message
         self.stackTrace = stackTrace
@@ -57,6 +63,38 @@ public struct AbrovaTraceError {
         // The server only accepts ids of this shape; anything else is
         // replaced so the event is never refused because of its id.
         self.eventId = AbrovaTraceError.isValidEventId(eventId) ? eventId : AbrovaTraceError.newEventId()
+        self.kind = kind ?? IssueKind.infer(level: level, platform: platform, extra: extra)
+    }
+
+    /// The same report with another kind.
+    func withKind(_ kind: IssueKind) -> AbrovaTraceError {
+        return copy(level: level, kind: kind)
+    }
+
+    /// The same report with the level the app asked for. A warning level
+    /// makes it a warning; any other level keeps the kind its marks give.
+    func withLevel(_ newLevel: MessageLevel) -> AbrovaTraceError {
+        return copy(level: newLevel.rawValue, kind: newLevel == .warning ? .warning : nil)
+    }
+
+    private func copy(level: String, kind: IssueKind?) -> AbrovaTraceError {
+        return AbrovaTraceError(
+            message: message,
+            stackTrace: stackTrace,
+            resolvedStackTrace: resolvedStackTrace,
+            platform: platform,
+            environment: environment,
+            releaseVersion: releaseVersion,
+            timestamp: timestamp,
+            userAgent: userAgent,
+            breadcrumbs: breadcrumbs,
+            extra: extra,
+            level: level,
+            tags: tags,
+            url: url,
+            eventId: eventId,
+            kind: kind
+        )
     }
 
     /// A new random event id (a lowercase UUID).
@@ -92,7 +130,8 @@ public struct AbrovaTraceError {
             "tags": tags,
             "breadcrumbs": breadcrumbs,
             "extra": extra,
-            "event_id": eventId
+            "event_id": eventId,
+            "kind": kind.rawValue
         ]
 
         if let stackTrace = stackTrace {
@@ -249,7 +288,8 @@ public struct AbrovaTraceError {
             releaseVersion: releaseVersion,
             userAgent: userAgent,
             extra: extra,
-            level: MessageLevel.fatal.rawValue
+            level: MessageLevel.fatal.rawValue,
+            kind: .crash
         )
     }
 
@@ -282,7 +322,8 @@ public struct AbrovaTraceError {
             breadcrumbs: breadcrumbs.map { $0.toDictionary() },
             extra: extra,
             level: MessageLevel.error.rawValue,
-            tags: tags
+            tags: tags,
+            kind: .freeze
         )
     }
 }

@@ -24,6 +24,7 @@ import AppKit
 ///
 /// // Capture exceptions
 /// AbrovaTrace.shared.captureError(error)
+/// AbrovaTrace.shared.captureError(error, level: .warning)
 ///
 /// // Capture messages
 /// AbrovaTrace.shared.captureMessage("User completed onboarding", level: .info)
@@ -189,12 +190,15 @@ public class AbrovaTrace: @unchecked Sendable {
     /// - Parameters:
     ///   - error: The error to capture
     ///   - message: Optional custom message
+    ///   - level: Optional severity. `nil` (the default) sends it as an
+    ///     error; `.warning` shows it under Warnings.
     ///   - extra: Additional context data
     ///   - tags: Tags for categorization
     ///   - completion: Callback with success status
     public func captureError(
         _ error: Error,
         message: String? = nil,
+        level: MessageLevel? = nil,
         extra: [String: Any] = [:],
         tags: [String: String] = [:],
         completion: ((Bool) -> Void)? = nil
@@ -218,7 +222,7 @@ public class AbrovaTrace: @unchecked Sendable {
             "description": error.localizedDescription
         ])
 
-        let abrovaTraceError = AbrovaTraceError.from(
+        var abrovaTraceError = AbrovaTraceError.from(
             error: error,
             message: message,
             environment: cfg.environment,
@@ -228,6 +232,9 @@ public class AbrovaTrace: @unchecked Sendable {
             extra: mergeExtra(extra),
             tags: mergeTags(tags)
         )
+        if let level = level {
+            abrovaTraceError = abrovaTraceError.withLevel(level)
+        }
 
         client?.sendError(abrovaTraceError) { result in
             if case .success = result {
@@ -239,9 +246,14 @@ public class AbrovaTrace: @unchecked Sendable {
     }
 
     /// Capture an NSException
+    ///
+    /// - Parameters:
+    ///   - level: Optional severity. `nil` (the default) keeps today's level
+    ///     (fatal) and sends it as an error; `.warning` shows it under Warnings.
     public func captureException(
         _ exception: NSException,
         message: String? = nil,
+        level: MessageLevel? = nil,
         extra: [String: Any] = [:],
         tags: [String: String] = [:],
         completion: ((Bool) -> Void)? = nil
@@ -257,7 +269,7 @@ public class AbrovaTrace: @unchecked Sendable {
             "reason": exception.reason ?? ""
         ])
 
-        let abrovaTraceError = AbrovaTraceError.from(
+        var abrovaTraceError = AbrovaTraceError.from(
             exception: exception,
             message: message,
             environment: cfg.environment,
@@ -267,6 +279,9 @@ public class AbrovaTrace: @unchecked Sendable {
             extra: mergeExtra(extra),
             tags: mergeTags(tags)
         )
+        if let level = level {
+            abrovaTraceError = abrovaTraceError.withLevel(level)
+        }
 
         client?.sendError(abrovaTraceError) { result in
             if case .success = result {
@@ -775,7 +790,7 @@ public class AbrovaTrace: @unchecked Sendable {
             breadcrumbs: BreadcrumbService.shared.getBreadcrumbs(),
             extra: mergeExtra(["error_type": "uncaught_exception"]),
             tags: tags
-        )
+        ).withKind(.crash)
 
         // Send synchronously to ensure delivery before crash
         _ = client?.sendErrorSync(error)

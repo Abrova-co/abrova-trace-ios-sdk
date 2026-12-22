@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0 - 2026-12-22
+
+- Every error report says what it is: a crash (uncaught exception or native crash), a freeze (main thread blocked), an error or a warning, so Abrova Trace can show them apart.
+- `captureError` and `captureException` take an optional `level`. Pass `.warning` to report a handled problem as a warning: `AbrovaTrace.shared.captureError(error, level: .warning)`. Without it, reports are sent as before.
+
 ## 0.3.2 - 2026-11-30
 
 - A wrong key or setting turns the SDK off and says why in the log, instead of stopping the app.

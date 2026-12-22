@@ -11,11 +11,11 @@ Error tracking, crash reporting, logging and performance monitoring for iOS apps
 
 ### Swift Package Manager
 
-In Xcode, choose **File > Add Package Dependencies**, enter `https://center.abrova.ir/abrova/abrova-trace-ios-sdk.git` and select version `0.3.2` or later. In a `Package.swift` file:
+In Xcode, choose **File > Add Package Dependencies**, enter `https://center.abrova.ir/abrova/abrova-trace-ios-sdk.git` and select version `0.4.0` or later. In a `Package.swift` file:
 
 ```swift
 dependencies: [
-    .package(url: "https://center.abrova.ir/abrova/abrova-trace-ios-sdk.git", from: "0.3.2")
+    .package(url: "https://center.abrova.ir/abrova/abrova-trace-ios-sdk.git", from: "0.4.0")
 ]
 ```
 
@@ -73,6 +73,12 @@ do {
 }
 
 AbrovaTrace.shared.captureMessage("Payment retried", level: .warning)
+```
+
+Errors are sorted into crashes, freezes, errors and warnings. A handled error is an error; pass `level: .warning` to report it as a warning instead:
+
+```swift
+AbrovaTrace.shared.captureError(error, level: .warning)
 ```
 
 Set the user, tags and extra data. They are attached to every later report:

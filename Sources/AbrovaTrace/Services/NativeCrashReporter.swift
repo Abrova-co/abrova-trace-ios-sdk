@@ -236,7 +236,8 @@ final class NativeCrashReporter: PendingCrashReportSource, @unchecked Sendable {
             userAgent: userAgent,
             extra: extra,
             level: MessageLevel.fatal.rawValue,
-            eventId: eventId
+            eventId: eventId,
+            kind: .crash
         )
     }
 
