@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// ANR (Application Not Responding) Watchdog Service
 /// Detects main thread hangs that could cause the app to appear frozen
@@ -31,6 +34,10 @@ public class ANRWatchdogService: @unchecked Sendable {
     /// Watchdog queue
     private let watchdogQueue = DispatchQueue(label: "ir.abrova.trace.anrwatchdog", qos: .utility)
 
+    /// Whether hangs count now: from the app's first drawn frame, and not while a debugger is attached. Before the first
+    /// frame the app has no screen to freeze (a slow launch is not a hang); a debugger stops the main thread at breakpoints.
+    var isWatching: () -> Bool = { FirstFrameWatch.shared.drawn && !Debugger.isAttached }
+
     private init() {}
 
     /// A separate watchdog for tests; the app uses `shared`.
@@ -46,8 +53,11 @@ public class ANRWatchdogService: @unchecked Sendable {
             return
         }
 
+        // A timeout under a second would report the main thread's ordinary work as hangs.
+        let timeoutMs = max(timeoutMs, 1000)
         let intervalMs = max(Int(timeoutMs / 5), 1)
         self.timeoutMs = timeoutMs
+        FirstFrameWatch.shared.begin()
         lock.lock()
         self.anrCallback = callback
         self.ping = MainThreadPing(timeout: Double(timeoutMs) / 1000, interval: Double(intervalMs) / 1000)
@@ -84,7 +94,7 @@ public class ANRWatchdogService: @unchecked Sendable {
     /// Check main thread responsiveness
     private func checkMainThread() {
         lock.lock()
-        let step = ping.check(now: ProcessInfo.processInfo.systemUptime)
+        let step = ping.check(now: ProcessInfo.processInfo.systemUptime, watching: isWatching())
         lock.unlock()
 
         switch step {
@@ -157,9 +167,15 @@ struct MainThreadPing {
         self.interval = interval
     }
 
-    mutating func check(now: Double) -> Step {
+    /// - Parameter watching: false before the app's first frame and while a debugger is attached: no question is asked,
+    ///   and a hang under way then is not reported.
+    mutating func check(now: Double, watching: Bool = true) -> Step {
         let passed = min(max(now - lastCheck, 0), interval * 1.5)
         lastCheck = now
+        guard watching else {
+            if isOut { isReported = true }
+            return .wait
+        }
         guard isOut else {
             id += 1
             isOut = true
@@ -176,5 +192,72 @@ struct MainThreadPing {
 
     mutating func answered(_ answer: Int) {
         if answer == id { isOut = false }
+    }
+}
+
+/// Notes the first frame the app draws once it is active. Until then the app is launching: it has no screen to freeze,
+/// and a slow launch is not a hang. Works when the SDK starts before the app is active and when it starts later.
+final class FirstFrameWatch: NSObject, @unchecked Sendable {
+    static let shared = FirstFrameWatch()
+
+    private let lock = NSLock()
+    private var isDrawn = false
+    private var begun = false
+
+    var drawn: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return isDrawn
+    }
+
+    private func markDrawn() {
+        lock.lock(); let first = !isDrawn; isDrawn = true; lock.unlock()
+        if first { logDebug("First frame drawn: ANR watch on") }
+    }
+
+    func begin() {
+        lock.lock()
+        if begun { lock.unlock(); return }
+        begun = true
+        lock.unlock()
+        #if os(iOS) || os(tvOS)
+        NotificationCenter.default.addObserver(self, selector: #selector(becameActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+        DispatchQueue.main.async { [weak self] in
+            // Started while the app is already active: the notification above comes only after the next background.
+            // In an app extension there is no shared application: watch from now on, as before.
+            guard let app = UIApplication.value(forKey: "sharedApplication") as? UIApplication else { self?.markDrawn(); return }
+            if app.applicationState == .active { self?.nextFrame() }
+        }
+        #else
+        markDrawn() // macOS: watch from now on, as before.
+        #endif
+    }
+
+    #if os(iOS) || os(tvOS)
+    @objc private func becameActive() {
+        NotificationCenter.default.removeObserver(self, name: UIApplication.didBecomeActiveNotification, object: nil)
+        nextFrame()
+    }
+
+    private func nextFrame() {
+        guard !drawn else { return }
+        let link = CADisplayLink(target: self, selector: #selector(frame(_:)))
+        link.add(to: .main, forMode: .common)
+    }
+
+    @objc private func frame(_ link: CADisplayLink) {
+        link.invalidate()
+        markDrawn()
+    }
+    #endif
+}
+
+/// Whether a debugger is attached to the app (Apple's documented check).
+enum Debugger {
+    static var isAttached: Bool {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0 else { return false }
+        return (info.kp_proc.p_flag & P_TRACED) != 0
     }
 }

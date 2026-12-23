@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 - 2026-12-24
+
+- No false freeze (ANR) reports while the app launches. The freeze watch begins once the app is active and has drawn its first frame; a launch that keeps the main thread busy for more than the timeout was reported as a freeze.
+- Nothing is reported while a debugger is attached: a breakpoint stops the main thread on purpose.
+- Freezes while the app is on screen are reported as before. On macOS the watch starts at once, as before. A timeout under 1 second is raised to 1 second.
+
 ## 0.4.0 - 2026-12-22
 
 - Every error report says what it is: a crash (uncaught exception or native crash), a freeze (main thread blocked), an error or a warning, so Abrova Trace can show them apart.

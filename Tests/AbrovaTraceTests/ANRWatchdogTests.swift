@@ -44,6 +44,27 @@ final class ANRWatchdogTests: XCTestCase {
         XCTAssertEqual(ping.check(now: 2), .wait)
     }
 
+    func testALongBlockBeforeTheFirstFrameIsNotReportedTheSameBlockAfterItIs() {
+        // Launching: the main thread is busy for 10 s before the first frame; nothing is asked, nothing reported.
+        var ping = MainThreadPing(timeout: 5, interval: 1)
+        let launch = (0...10).map { ping.check(now: Double($0), watching: false) }
+        XCTAssertEqual(launch, Array(repeating: .wait, count: 11))
+        // On screen: the same block is a hang.
+        XCTAssertEqual((11...16).map { ping.check(now: Double($0), watching: true) }, [.ask(1), .wait, .wait, .wait, .wait, .report])
+    }
+
+    func testAHangWhileADebuggerIsAttachedIsNotReported() {
+        var ping = MainThreadPing(timeout: 5, interval: 1)
+        XCTAssertEqual(ping.check(now: 0), .ask(1))
+        // Stopped at a breakpoint from the second second on.
+        XCTAssertFalse((1...10).map { ping.check(now: Double($0), watching: false) }.contains(.report))
+        // The debugger lets go; the same stop is still not a hang.
+        XCTAssertFalse((11...20).map { ping.check(now: Double($0)) }.contains(.report))
+        // The main thread answers; a later hang is reported.
+        ping.answered(1)
+        XCTAssertEqual((21...26).map { ping.check(now: Double($0)) }, [.ask(2), .wait, .wait, .wait, .wait, .report])
+    }
+
     func testTheStackIsTheMainThreads() {
         let read = expectation(description: "read")
         var symbols: [String] = []
