@@ -2,5 +2,5 @@ import Foundation
 
 /// Central SDK version constant
 public enum AbrovaTraceSDK {
-    public static let version = "0.4.1"
+    public static let version = "0.4.2"
 }

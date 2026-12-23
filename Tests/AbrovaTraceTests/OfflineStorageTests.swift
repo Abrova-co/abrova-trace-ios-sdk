@@ -527,6 +527,45 @@ final class OfflineStorageTests: XCTestCase {
         XCTAssertTrue(store.snapshot().isEmpty)
     }
 
+    private func waitUntilEmpty(_ store: OfflineErrorStore, timeout: TimeInterval = 10) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !store.snapshot().isEmpty && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+    }
+
+    func testStoredErrorIsSentWhileTheAppRunsWithoutAnotherError() {
+        let store = makeStore()
+        let client = makeClient(store: store)
+        client.storedRetryInterval = 0.2
+        StubURLProtocol.reset(fallback: .status(503))
+        XCTAssertFalse(send("could not connect", with: client))
+        let stored = store.snapshot().map { $0.body }
+        XCTAssertEqual(stored.count, 1)
+
+        // The connection is back; nothing else is reported and the app is not relaunched.
+        StubURLProtocol.reset()
+        waitUntilEmpty(store)
+        XCTAssertTrue(store.snapshot().isEmpty)
+        XCTAssertEqual(StubURLProtocol.requests.map { $0.body }, stored)
+        client.shutdown()
+    }
+
+    func testStoredErrorsAreTriedAgainWhenTheLaunchPassFails() {
+        let store = makeStore()
+        store.add(body(1), synchronously: true)
+        let client = makeClient(store: store)
+        client.storedRetryInterval = 0.2
+        StubURLProtocol.reset(fallback: .failure(.notConnectedToInternet))
+        flush(client) // the pass at launch: still offline
+        XCTAssertEqual(store.snapshot().count, 1)
+
+        StubURLProtocol.reset()
+        waitUntilEmpty(store)
+        XCTAssertTrue(store.snapshot().isEmpty)
+        client.shutdown()
+    }
+
     func testSuccessfulSendTriggersResend() {
         StubURLProtocol.reset(fallback: .failure(.notConnectedToInternet))
         let store = makeStore()

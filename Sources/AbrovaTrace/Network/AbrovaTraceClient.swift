@@ -16,6 +16,15 @@ public class AbrovaTraceClient: @unchecked Sendable {
     private let sessionLock = NSLock()
     private var isShutDown = false
 
+    /// How often stored errors are tried again while the app runs, so an app
+    /// that stays open does not wait for its next launch. Besides this they
+    /// are sent at launch and after the next error that goes through.
+    var storedRetryInterval: TimeInterval = 60
+
+    /// Runs the retry timer; `retryTimer` is only touched on this queue.
+    private let retryQueue = DispatchQueue(label: "ir.abrova.trace.offline-retry", qos: .utility)
+    private var retryTimer: DispatchSourceTimer?
+
     private let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .millisecondsSince1970
@@ -148,6 +157,7 @@ public class AbrovaTraceClient: @unchecked Sendable {
             case .failure(let failure):
                 if let store = store, Self.isWorthKeeping(failure) {
                     store.add(body, synchronously: storeSynchronously)
+                    self?.keepRetrying()
                 }
                 completion(result)
             }
@@ -215,6 +225,13 @@ public class AbrovaTraceClient: @unchecked Sendable {
             completion?()
             return
         }
+        // Whatever is still kept when the pass ends (no connection, or the
+        // server asked to try later) is tried again by the timer.
+        let caller = completion
+        let completion: (() -> Void)? = { [weak self] in
+            self?.keepRetryingIfPending()
+            caller?()
+        }
 
         store.beginResend { [weak self] entries in
             guard let entries = entries else {
@@ -264,6 +281,47 @@ public class AbrovaTraceClient: @unchecked Sendable {
             }
             self.resend(remaining.dropFirst(), store: store, completion: completion)
         }
+    }
+
+    // MARK: - Retry timer
+
+    /// Try the stored errors again every `storedRetryInterval` until none is
+    /// left. At most one timer runs.
+    private func keepRetrying() {
+        guard offlineStore != nil else { return }
+        retryQueue.async { [weak self] in
+            guard let self = self, self.retryTimer == nil, !self.hasShutDown else { return }
+            let interval = max(0.01, self.storedRetryInterval)
+            let timer = DispatchSource.makeTimerSource(queue: self.retryQueue)
+            timer.schedule(deadline: .now() + interval, repeating: interval)
+            timer.setEventHandler { [weak self] in self?.retryTick() }
+            self.retryTimer = timer
+            timer.resume()
+        }
+    }
+
+    /// Called from the store's queue when a pass ends: never blocks on it.
+    private func keepRetryingIfPending() {
+        retryQueue.async { [weak self] in
+            guard let self = self, self.retryTimer == nil, let store = self.offlineStore else { return }
+            if !store.snapshot().isEmpty { self.keepRetrying() }
+        }
+    }
+
+    /// Runs on `retryQueue`.
+    private func retryTick() {
+        guard let store = offlineStore, !hasShutDown, !store.snapshot().isEmpty else {
+            retryTimer?.cancel()
+            retryTimer = nil
+            return
+        }
+        flushOfflineErrors()
+    }
+
+    private var hasShutDown: Bool {
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
+        return isShutDown
     }
 
     /// True when sending the same report later can succeed: the connection
@@ -600,6 +658,10 @@ public class AbrovaTraceClient: @unchecked Sendable {
         isShutDown = true
         sessionLock.unlock()
         session.invalidateAndCancel()
+        retryQueue.async { [weak self] in
+            self?.retryTimer?.cancel()
+            self?.retryTimer = nil
+        }
     }
 }
 
